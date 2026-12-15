@@ -270,11 +270,12 @@ def _build_layout(tools: list[ToolCell]) -> ToolLayout:
 
 
 def _is_tool_label(text: str) -> bool:
-    if not text or any(ch in text for ch in "\\/."):
+    """tsk 先頭の候補がツール名/コメントらしいか。傷/異物検査 や 位置決め(GF) も含める。"""
+    if not text or len(text) < 2 or any(ch in text for ch in "\\."):
         return False
     has_letter = False
     for ch in text:
-        if ch in " +-_":
+        if ch in " +-_/()[]（）":
             continue
         if ch.isdigit():
             continue
