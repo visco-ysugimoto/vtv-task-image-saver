@@ -20,7 +20,8 @@ _HEAD_RE = re.compile(
 _LINK_RE = re.compile(
     r",\s*(ref|coor)\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*:\s*name\s*=\s*([^,]*)"
 )
-_TSK_RE = re.compile(r"^t(\d+)_(\d{2})_(\d{2})\.tsk$", re.IGNORECASE)
+# 行番号は 00〜99 の 2 桁だけでなく、100 行目以降は 100, 101… と 3 桁以上になる。
+_TSK_RE = re.compile(r"^t(\d+)_(\d+)_(\d+)\.tsk$", re.IGNORECASE)
 
 _TSK_HEADER_BYTES = 4096
 _LOG_PREFIX_BYTES = 1_000_000
