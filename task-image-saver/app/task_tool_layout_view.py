@@ -66,6 +66,8 @@ _REF_COLOR = "#E53935"
 _COOR_COLOR = "#1E88E5"
 _DISABLED_BG = "#9E9E9E"
 _UNKNOWN_BG = "#90A4AE"
+_COMMENT_BG = "#FFFFFF"
+_SYNC_BG = "#C6D94A"
 _TOOL_FG = "#10343C"
 
 # キーは VTV 日本語のツール名。英語・韓国語・中国語は同じ文字列 ID の名前へ同じ色を付ける。
@@ -332,6 +334,8 @@ def detect_tool_name_language(layout: ToolLayout) -> str:
         use_tool_name_catalog(None)
     scores: dict[str, int] = {}
     for tool in layout.tools:
+        if tool.is_comment:
+            continue
         forms = _forms_for(tool.tool_name)
         if not forms:
             continue
@@ -607,7 +611,7 @@ def build_tool_layout_dialog(
             ft.Row(
                 [
                     ft.Text(
-                        "赤は画像参照、青は座標系。グレーの×は実行されないツール。",
+                        "赤は画像参照、青は座標系。白地はコメント、黄緑は同時取込、グレーの×は実行されないツール。",
                         size=11,
                         color=ft.Colors.GREY_700,
                         expand=True,
@@ -752,7 +756,7 @@ def _write_layout_grid(
     sheet.row_dimensions[1].height = 24
 
     sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=columns)
-    sheet["A2"] = "赤線は画像参照、青線は座標参照。×は実行されないツール。線はセルに追従します。"
+    sheet["A2"] = "赤線は画像参照、青線は座標参照。白地はコメント、黄緑は同時取込、×は実行されないツール。線はセルに追従します。"
     sheet["A2"].font = note_font
     sheet.row_dimensions[2].height = 18
 
@@ -852,7 +856,9 @@ def _write_layout_list(sheet, layout: ToolLayout, *, styles, name_lang: str = "j
             tool.row,
             _xlsx_text(tool_name_in(tool.tool_name, name_lang)),
             _xlsx_text(tool.comment),
-            "する" if tool.enabled else "しない",
+            "コメント" if tool.is_comment else (
+                "同時" if tool.sync else ("する" if tool.enabled else "しない")
+            ),
             _link_text(tool.ref),
             _link_text(tool.coor),
         )
@@ -871,6 +877,11 @@ def _write_layout_list(sheet, layout: ToolLayout, *, styles, name_lang: str = "j
 
 
 def _tool_lines(tool: ToolCell, name_lang: str = "ja", text_mode: str = "both") -> list[str]:
+    if tool.is_comment:
+        if text_mode == "name":
+            return [""]
+        text = _xlsx_text(tool.comment)
+        return [text] if text else [""]
     show_name = text_mode != "comment"
     show_comment = text_mode != "name"
     name = _xlsx_text(tool_name_in(tool.tool_name, name_lang))
@@ -892,8 +903,17 @@ def _link_text(link) -> str:
 
 
 def _tool_fill(tool: ToolCell) -> str:
-    color = _DISABLED_BG if not tool.enabled else _tool_color(tool.tool_name)
-    return color.lstrip("#")
+    return _cell_bg(tool).lstrip("#")
+
+
+def _cell_bg(tool: ToolCell) -> str:
+    if tool.is_comment:
+        return _COMMENT_BG
+    if not tool.enabled:
+        return _DISABLED_BG
+    if tool.sync:
+        return _SYNC_BG
+    return _tool_color(tool.tool_name)
 
 
 def _xlsx_text(value: str) -> str:
@@ -1324,7 +1344,26 @@ def _tool_cell(
             bgcolor=ft.Colors.WHITE,
             border=ft.Border.all(1, ft.Colors.GREY_300),
         )
-    bg = _DISABLED_BG if not tool.enabled else _tool_color(tool.tool_name)
+    bg = _cell_bg(tool)
+    if tool.is_comment:
+        return ft.Container(
+            left=left,
+            top=top,
+            width=_CELL_W,
+            height=metrics.cell_h,
+            bgcolor=bg,
+            border=ft.Border.all(1, ft.Colors.GREY_300),
+            padding=ft.Padding.symmetric(horizontal=6, vertical=metrics.pad_y),
+            content=ft.Text(
+                "" if text_mode == "name" else tool.comment,
+                size=metrics.comment_size,
+                weight=ft.FontWeight.W_700,
+                color=_TOOL_FG,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+            alignment=ft.Alignment(-1, 0),
+        )
     name = ft.Text(
         tool_name_in(tool.tool_name, name_lang),
         size=metrics.name_size,
@@ -1354,9 +1393,7 @@ def _tool_cell(
         expand=True,
         alignment=ft.MainAxisAlignment.CENTER if len(lines) <= 1 else ft.MainAxisAlignment.START,
     )
-    if tool.enabled:
-        content = body
-    else:
+    if not tool.enabled:
         content = ft.Row(
             [
                 ft.Text(
@@ -1370,6 +1407,8 @@ def _tool_cell(
             spacing=4,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+    else:
+        content = body
     return ft.Container(
         left=left,
         top=top,
@@ -1634,7 +1673,7 @@ def _render_tool_layout_image(
     draw.text((12 * scale, 8 * scale), title or "ツール構成", fill="#212121", font=title_font)
     draw.text(
         (12 * scale, 30 * scale),
-        "赤は画像参照、青は座標系。グレーの×は実行されないツール。",
+        "赤は画像参照、青は座標系。白地はコメント、黄緑は同時取込、グレーの×は実行されないツール。",
         fill="#616161",
         font=note_font,
     )
@@ -1732,8 +1771,22 @@ def _draw_tool(
     if tool is None:
         _draw_rect(draw, left, top, _CELL_W, metrics.cell_h, "#FFFFFF", "#E0E0E0")
         return
-    bg = _DISABLED_BG if not tool.enabled else _tool_color(tool.tool_name)
-    _draw_rect(draw, left, top, _CELL_W, metrics.cell_h, bg, "#9E9E9E")
+    bg = _cell_bg(tool)
+    _draw_rect(draw, left, top, _CELL_W, metrics.cell_h, bg, "#E0E0E0" if tool.is_comment else "#9E9E9E")
+    if tool.is_comment:
+        if text_mode == "name":
+            return
+        comment = _fit_text(
+            draw, tool.comment, comment_font, _px(_CELL_W - 12),
+        )
+        comment_dy = max(0, (metrics.cell_h - metrics.comment_size) / 2)
+        draw.text(
+            (_px(left + 6), _px(top + comment_dy)),
+            comment,
+            fill=_TOOL_FG,
+            font=comment_font,
+        )
+        return
     pad = 6
     text_left = left + pad
     text_width = _CELL_W - pad * 2

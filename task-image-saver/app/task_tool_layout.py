@@ -3,6 +3,7 @@
 
 cammaster_seq.log の有効ツールと、同じフォルダの t{task}_{cam}_{row}.tsk
 （カメラ・行は 0 始まり）のうちログに無い無効ツールをまとめる。
+t{task}.lst の種別 4013 はコメントセルで、ツールファイルを持たない。
 列見出しの名称は title に後から入れられる。空なら番号だけ表示する。
 """
 from __future__ import annotations
@@ -17,6 +18,10 @@ from security_limits import read_zip_member_prefix
 _HEAD_RE = re.compile(
     r"^\((\d+)\s*,\s*(\d+)\s*:\s*(\d+)\)\s*:\s*(.+?)\s*,\s*name\s*=\s*(.*)$"
 )
+_SYNC_HEAD_RE = re.compile(
+    r"^\((\d+)\s*,\s*(\d+)\s*:\s*(\d+)\)\s*:\s*(.+?)\((master|slave)\)\s*,\s*(.*)$"
+)
+_SYNC_NAME_RE = re.compile(r"name\s*\(\s*(\d+)\s*\)\s*=\s*([^,]*)")
 _LINK_RE = re.compile(
     r",\s*(ref|coor)\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*:\s*name\s*=\s*([^,]*)"
 )
@@ -26,6 +31,14 @@ _TSK_RE = re.compile(r"^t(\d+)_(\d+)_(\d+)\.tsk$", re.IGNORECASE)
 _TSK_HEADER_BYTES = 4096
 _LOG_PREFIX_BYTES = 1_000_000
 _LABEL_MAX_CHARS = 80
+_LST_RE = re.compile(r"^t\d+\.lst$", re.IGNORECASE)
+_LST_MARK = b"\xff\xfe\xff"
+_LST_TAIL_BYTES = 60
+_LST_MAX_BYTES = 8_000_000
+_LST_MAX_ROWS = 5000
+_LST_MAX_CAMERAS = 64
+# VTV のコメントセル。ツール ID ではなく、本文だけを持つセル。
+_COMMENT_TOOL_ID = 4013
 
 
 @dataclass
@@ -49,6 +62,8 @@ class ToolCell:
     enabled: bool
     ref: ToolLink | None = None
     coor: ToolLink | None = None
+    is_comment: bool = False
+    sync: bool = False
 
 
 @dataclass
@@ -79,14 +94,12 @@ def parse_cammaster_seq_text(text: str) -> list[ToolCell]:
     if not text:
         return tools
     for line in text.splitlines():
-        tool = _parse_cammaster_line(line.strip())
-        if tool is None:
-            continue
-        key = (tool.camera, tool.row)
-        if key in seen:
-            continue
-        seen.add(key)
-        tools.append(tool)
+        for tool in _parse_cammaster_entries(line.strip()):
+            key = (tool.camera, tool.row)
+            if key in seen:
+                continue
+            seen.add(key)
+            tools.append(tool)
     return tools
 
 
@@ -107,6 +120,7 @@ def load_tool_layout_from_folder(task_dir: str) -> ToolLayout:
         tool_name, comment = extract_tsk_labels(header)
         tools.append(_disabled_tool(camera, row, tool_name, comment))
         occupied.add(placed)
+    _add_comment_cells(tools, occupied, _read_task_list(task_dir))
     return _build_layout(tools)
 
 
@@ -147,6 +161,7 @@ def load_tool_layout_from_zip(zip_path: str, task_prefix: str) -> ToolLayout:
             tool_name, comment = extract_tsk_labels(header)
             tools.append(_disabled_tool(camera, row, tool_name, comment))
             occupied.add(key)
+        _add_comment_cells(tools, occupied, _read_task_list_zip(zip_ref, normalized, raw_names, prefix))
     return _build_layout(tools)
 
 
@@ -169,6 +184,63 @@ def extract_tsk_labels(data: bytes) -> tuple[str, str]:
     tool_name = found[0] if found else ""
     comment = found[1] if len(found) > 1 else ""
     return tool_name, comment
+
+
+def _parse_cammaster_entries(line: str) -> list[ToolCell]:
+    sync = _parse_sync_entries(line)
+    if sync is not None:
+        return sync
+    tool = _parse_cammaster_line(line)
+    return [tool] if tool is not None else []
+
+
+def _parse_sync_entries(line: str) -> list[ToolCell] | None:
+    """画像取込(master/slave)。master の name(カメラ) が同時取込の各列。"""
+    match = _SYNC_HEAD_RE.match(line)
+    if match is None:
+        return None
+    head_camera = int(match.group(1))
+    row = int(match.group(2))
+    tool_id = int(match.group(3))
+    tool_name = match.group(4).strip()
+    role = match.group(5)
+    rest = match.group(6)
+    if row <= 0 or not tool_name:
+        return []
+    named = [
+        (int(item.group(1)), item.group(2).strip())
+        for item in _SYNC_NAME_RE.finditer(rest)
+    ]
+    if role == "master" and named:
+        return [
+            _sync_cell(camera, row, tool_id, tool_name, comment)
+            for camera, comment in named
+            if camera > 0
+        ]
+    comment = rest.split(",", 1)[0].strip()
+    if comment.lower().startswith("name="):
+        comment = comment.split("=", 1)[1].strip()
+    if head_camera <= 0:
+        return []
+    return [_sync_cell(head_camera, row, tool_id, tool_name, comment)]
+
+
+def _sync_cell(
+    camera: int,
+    row: int,
+    tool_id: int,
+    tool_name: str,
+    comment: str,
+) -> ToolCell:
+    return ToolCell(
+        camera=camera,
+        row=row,
+        tool_id=tool_id,
+        tool_name=tool_name,
+        comment=comment,
+        enabled=True,
+        sync=True,
+    )
 
 
 def _parse_cammaster_line(line: str) -> ToolCell | None:
@@ -257,6 +329,152 @@ def _disabled_tool(camera: int, row: int, tool_name: str, comment: str) -> ToolC
         comment=comment,
         enabled=False,
     )
+
+
+def _add_comment_cells(
+    tools: list[ToolCell],
+    occupied: set[tuple[int, int]],
+    data: bytes,
+) -> None:
+    """tNN.lst のコメントセルを、ツールが無い位置へ足す。"""
+    for cell in parse_task_list(data):
+        key = (cell.camera, cell.row)
+        if key in occupied:
+            continue
+        tools.append(cell)
+        occupied.add(key)
+
+
+def parse_task_list(data: bytes) -> list[ToolCell]:
+    """tNN.lst からコメントセルを返す。1 カメラの行数はファイル先頭の値。"""
+    if not data:
+        return []
+    first = data.find(_LST_MARK)
+    if first < 8:
+        return []
+    rows = int.from_bytes(data[first - 8:first - 4], "little")
+    if not 1 <= rows <= _LST_MAX_ROWS:
+        return []
+    comments: list[ToolCell] = []
+    pos = first
+    index = 0
+    size = len(data)
+    limit = rows * _LST_MAX_CAMERAS
+    while pos + 3 <= size and index < limit:
+        if index > 0 and index % rows == 0 and data[pos:pos + 3] != _LST_MARK:
+            # カメラの境目に、そのカメラの使用行数がある。
+            if pos + 7 <= size and data[pos + 4:pos + 7] == _LST_MARK:
+                pos += 4
+            else:
+                break
+        pair = _read_string_pair(data, pos)
+        if pair is None:
+            break
+        name, comment, after = pair
+        tail_end = after + _LST_TAIL_BYTES
+        if tail_end > size or after + 12 > size:
+            break
+        tool_id = int.from_bytes(data[after + 8:after + 12], "little")
+        if tool_id == _COMMENT_TOOL_ID:
+            text = name.strip() or comment.strip()
+            if text:
+                comments.append(
+                    ToolCell(
+                        camera=index // rows + 1,
+                        row=index % rows + 1,
+                        tool_id=_COMMENT_TOOL_ID,
+                        tool_name="",
+                        comment=text,
+                        enabled=True,
+                        is_comment=True,
+                    )
+                )
+        index += 1
+        pos = tail_end
+    if index == 0 or index % rows != 0:
+        return []
+    return comments
+
+
+def _read_string_pair(data: bytes, pos: int) -> tuple[str, str, int] | None:
+    first = _read_marked_string(data, pos)
+    if first is None:
+        return None
+    name, after_name = first
+    second = _read_marked_string(data, after_name)
+    if second is None:
+        return None
+    comment, after_comment = second
+    return name, comment, after_comment
+
+
+def _read_marked_string(data: bytes, pos: int) -> tuple[str, int] | None:
+    """FF FE FF と 1 バイトの文字数に続く UTF-16 文字列。"""
+    if data[pos:pos + 3] != _LST_MARK or pos + 4 > len(data):
+        return None
+    length = data[pos + 3]
+    end = pos + 4 + length * 2
+    if end > len(data):
+        return None
+    text = data[pos + 4:end].decode("utf-16-le", errors="replace")
+    if "\ufffd" in text or any(ord(ch) < 32 for ch in text):
+        return None
+    return text, end
+
+
+def _task_list_name(folder_name: str, names: list[str]) -> str | None:
+    """タスクフォルダ直下の tNN.lst。フォルダ名が番号ならそれを優先する。"""
+    found = [name for name in names if _LST_RE.match(os.path.basename(name))]
+    if not found:
+        return None
+    if folder_name.isdigit():
+        preferred = f"t{folder_name}.lst".casefold()
+        for name in found:
+            if os.path.basename(name).casefold() == preferred:
+                return name
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def _read_task_list(task_dir: str) -> bytes:
+    names = [
+        name for name in os.listdir(task_dir)
+        if os.path.isfile(os.path.join(task_dir, name))
+    ]
+    chosen = _task_list_name(os.path.basename(os.path.normpath(task_dir)), names)
+    if not chosen:
+        return b""
+    path = os.path.join(task_dir, chosen)
+    if os.path.getsize(path) > _LST_MAX_BYTES:
+        return b""
+    with open(path, "rb") as file:
+        return file.read()
+
+
+def _read_task_list_zip(
+    zip_ref: zipfile.ZipFile,
+    normalized: list[str],
+    raw_names: list[str],
+    prefix: str,
+) -> bytes:
+    folder_name = os.path.basename(prefix.rstrip("/"))
+    direct: list[str] = []
+    for norm_name, raw_name in zip(normalized, raw_names):
+        if not _is_under_prefix(norm_name, prefix):
+            continue
+        rest = norm_name[len(prefix):].lstrip("/")
+        if not rest or "/" in rest:
+            continue
+        if _LST_RE.match(rest):
+            direct.append(raw_name)
+    chosen = _task_list_name(folder_name, direct)
+    if not chosen:
+        return b""
+    info = zip_ref.getinfo(chosen)
+    if info.file_size > _LST_MAX_BYTES:
+        return b""
+    return read_zip_member_prefix(zip_ref, chosen, info.file_size)
 
 
 def _build_layout(tools: list[ToolCell]) -> ToolLayout:
