@@ -24,7 +24,14 @@ _REQUIRED_APP_PY_FILES = (
     "security_limits.py",
     "task_image_saver_logic.py",
     "task_image_saver_ui.py",
+    "task_tool_layout.py",
+    "task_tool_layout_view.py",
     "utils.py",
+)
+
+_REQUIRED_TOOL_ICONS = (
+    "assets/tool_icons/1213.png",
+    "assets/tool_icons/1214.png",
 )
 
 
@@ -88,7 +95,11 @@ def ensure_flet_app_cache_complete() -> None:
         name for name in _REQUIRED_APP_PY_FILES
         if not (cache_dir / name).is_file()
     ]
-    needs_refresh = bool(missing_py)
+    missing_icons = [
+        name for name in _REQUIRED_TOOL_ICONS
+        if not (cache_dir / name).is_file()
+    ]
+    needs_refresh = bool(missing_py or missing_icons)
     if expected_hash and cache_hash != expected_hash:
         needs_refresh = True
 

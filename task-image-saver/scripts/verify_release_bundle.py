@@ -7,7 +7,13 @@ import sys
 import zipfile
 from pathlib import Path
 
-from sync_python_app_zip import APP_PY_FILES, app_zip_hash_path, verify_app_zip_hash
+from sync_python_app_zip import (
+    APP_PY_FILES,
+    app_source_dir,
+    app_tool_icon_files,
+    app_zip_hash_path,
+    verify_app_zip_hash,
+)
 
 
 def verify(app_dir: Path) -> int:
@@ -32,6 +38,10 @@ def verify(app_dir: Path) -> int:
     zip_module_checks = {
         f"app.zip/{name}": name in zip_names for name in APP_PY_FILES
     }
+    icon_files = app_tool_icon_files(app_source_dir())
+    zip_icon_checks = {
+        f"app.zip/{name}": name in zip_names for name in icon_files
+    }
     icon_checks = {
         "app/assets/icon_windows.ico": (app_dir / "assets" / "icon_windows.ico").is_file(),
         "stage assets/icon_windows.ico": (
@@ -50,12 +60,18 @@ def verify(app_dir: Path) -> int:
         print(f"icon [{name}]: {'OK' if ok else 'FAIL'}")
     for name, ok in zip_module_checks.items():
         print(f"module [{name}]: {'OK' if ok else 'FAIL'}")
+    print(
+        f"tool icons [{len(zip_icon_checks)}]: "
+        f"{'OK' if icon_files and all(zip_icon_checks.values()) else 'FAIL'}"
+    )
 
     ok = (
         verify_app_zip_hash(app_zip)
         and all(markers.values())
         and all(icon_checks.values())
         and all(zip_module_checks.values())
+        and bool(icon_files)
+        and all(zip_icon_checks.values())
     )
     print("RESULT:", "OK" if ok else "FAIL")
     return 0 if ok else 1

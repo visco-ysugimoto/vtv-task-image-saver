@@ -16,7 +16,7 @@ from task_tool_layout import CameraColumn, ToolCell, ToolLayout
 _PAD = 8
 _ROW_HEADER_W = 44
 _COL_HEADER_H = 34
-_CELL_W = 188
+_CELL_W = 214
 _CELL_H = 46
 _GUTTER = 36
 _V_GAP = 8
@@ -214,6 +214,140 @@ def _tool_color(name: str) -> str:
     if not key:
         return _UNKNOWN_BG
     return _TOOL_COLORS.get(key, _UNKNOWN_BG)
+
+
+# 資料のツール名と、VTV 本体のアイコン。同じ絵のツールは同じ番号。
+_TOOL_ICON_IDS = {
+    "画像取込": 1213,
+    "位置決め": 1214,
+    "位置決め(GF)": 3238,
+    "RobotFinder": 3255,
+    "マルチ座標系": 1247,
+    "動的マルチ座標系": 3293,
+    "方向・有無検査": 1249,
+    "RotationFinder": 3273,
+    "IF分岐": 1264,
+    "ELSE": 1265,
+    "ENDIF": 1266,
+    "タスク処理中断": 1267,
+    "カウンタ更新キャンセル": 2783,
+    "接点途中出力": 2831,
+    "シリアル途中出力": 2832,
+    "処理結果出力演算": 2980,
+    "マルチ座標点出力": 3854,
+    "コネクタリード検査": 1217,
+    "コネクタリード分割検査": 1252,
+    "コネクタリード基準": 1234,
+    "コネクタリード検査II": 2828,
+    "3D-コネクタ検査": 3256,
+    "3D-コネクタコプラナリティ検査": 3288,
+    "ICリード検査": 1232,
+    "3D-SOPリード検査": 3252,
+    "3D-QFPリード検査": 3279,
+    "リード曲がり検査": 1271,
+    "ダムバー検査": 1250,
+    "BGA検査": 1248,
+    "3D-BGA検査": 2926,
+    "パッケージ検出・検査": 1251,
+    "パッケージ角検出": 1263,
+    "文字検査": 1239,
+    "OCV": 1927,
+    "太陽電池欠陥検査": 2812,
+    "セル検出・検査": 2820,
+    "個数検査": 2923,
+    "SealingInspect": 3290,
+    "3D-ボンディングワイヤ検査": 3310,
+    "ワイヤ検出・検査": 3849,
+    "AI-DefFinder": 3853,
+    "DefFinderブロブ検査": 1216,
+    "DefFinder": 1216,
+    "位置決め+DF+ブロブ検査": 1216,
+    "TSCDefFinderブロブ検査": 3291,
+    "パターン検査": 2979,
+    "ブロブ検査": 1215,
+    "明るさチェック": 1253,
+    "傷/異物検査": 2816,
+    "CrackFinder": 3258,
+    "マルチリニアエッジ検査": 1175,
+    "マルチ輪郭形状検査": 2836,
+    "トラッキングエッジ検査": 3312,
+    "SuperDefFinder": 3850,
+    "MatrixDefFinder": 2929,
+    "SegmentDefFinder": 3239,
+    "エッジ検出・検査": 1224,
+    "円検出・検査": 1225,
+    "直線検出": 1227,
+    "計測検出": 1280,
+    "計測編集": 1229,
+    "計測演算": 1279,
+    "3D高さ計測・検査": 2981,
+    "画像フィルタ": 1228,
+    "クリップ": 3257,
+    "画像間演算": 2785,
+    "RGB合成": 2811,
+    "PMS生成": 2901,
+    "画像連結": 2928,
+    "非線形画像変換": 3311,
+    "3D画像生成(合焦法)": 3852,
+    "2Dコード読取II": 3274,
+    "2Dコード読取III": 3851,
+    "カラー変換": 1212,
+    "カラー抽出": 1268,
+    "カラー位置決め": 1270,
+    "カラー識別": 3321,
+    "マスク": 1261,
+    "画像+図形参照表示": 1226,
+    "画像・図形参照表示": 1226,
+    "時間待ち": 2775,
+    "分配処理": 3317,
+    "AI分類": 3320,
+    "AI-AnomalyFinder": 3881,
+}
+_ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "tool_icons")
+_ICON_CACHE: dict[int, Image.Image] = {}
+
+
+def _icon_key(name: str) -> str | None:
+    folded = (name or "").replace("（", "(").replace("）", ")")
+    if folded in _TOOL_ICON_IDS:
+        return folded
+    dotted = folded.replace("・", "+")
+    if dotted in _TOOL_ICON_IDS:
+        return dotted
+    if not _ALIAS_READY:
+        use_tool_name_catalog(None)
+    alias = _NAME_ALIASES.get(name) or _NAME_ALIASES.get(folded)
+    if alias and alias in _TOOL_ICON_IDS:
+        return alias
+    return None
+
+
+def _tool_icon_path(name: str) -> str | None:
+    key = _icon_key(name)
+    if key is None:
+        return None
+    path = os.path.join(_ICON_DIR, f"{_TOOL_ICON_IDS[key]}.png")
+    return path if os.path.isfile(path) else None
+
+
+def _tool_icon_image(name: str) -> Image.Image | None:
+    key = _icon_key(name)
+    if key is None:
+        return None
+    icon_id = _TOOL_ICON_IDS[key]
+    cached = _ICON_CACHE.get(icon_id)
+    if cached is not None:
+        return cached
+    path = os.path.join(_ICON_DIR, f"{icon_id}.png")
+    if not os.path.isfile(path):
+        return None
+    image = Image.open(path).convert("RGBA")
+    _ICON_CACHE[icon_id] = image
+    return image
+
+
+def _icon_size(metrics: _Metrics) -> int:
+    return 18 if metrics.cell_h >= _CELL_H else 14
 
 
 def _find_vxa_common(hint_path: str | None) -> str | None:
@@ -736,7 +870,7 @@ def _write_layout_grid(
     cameras = layout.cameras
     rails = _prepare_rails(layout)
     label_width = 8
-    tool_width = 30
+    tool_width = 34
     gutter_width = _col_width_from_px(rails.gutter + 10)
     columns = 1 + max(1, len(cameras) * 2)
     thin = Side(style="thin", color="BDBDBD")
@@ -807,7 +941,21 @@ def _write_layout_grid(
             cell.value = "\n".join(lines)
             cell.font = body_font
             cell.fill = PatternFill("solid", fgColor=_tool_fill(tool))
-            if len(lines) <= 1:
+            icon_path = None if tool.is_comment else _tool_icon_path(tool.tool_name)
+            if icon_path:
+                from openpyxl.drawing.image import Image as ExcelImage
+
+                picture = ExcelImage(icon_path)
+                picture.width = 16
+                picture.height = 16
+                sheet.add_image(picture, cell.coordinate)
+                cell.alignment = Alignment(
+                    wrap_text=True,
+                    vertical="center" if len(lines) <= 1 else "top",
+                    horizontal="left",
+                    indent=3,
+                )
+            elif len(lines) <= 1:
                 cell.alignment = Alignment(wrap_text=True, vertical="center", horizontal="left")
         sheet.row_dimensions[excel_row].height = max(36, 15 * line_count + 8)
 
@@ -983,7 +1131,7 @@ def _excel_arrow_drawing(
     boxes = {key: box for key, box in boxes.items() if key in present}
     figures = _arrow_figures(layout, boxes, _LANE_OFFSET, rails)
     anchors: list[str] = []
-    shape_id = 2
+    shape_id = 10000
     for kind, segments, heads in figures:
         color = "E53935" if kind == "ref" else "1E88E5"
         tips = {(round(head.tip[0], 1), round(head.tip[1], 1)) for head in heads}
@@ -1119,17 +1267,44 @@ def _embed_excel_drawing(path: str, drawing_xml: str) -> None:
     sheet_path = _grid_sheet_target(files)
     rels_path = sheet_path.replace("worksheets/", "worksheets/_rels/") + ".rels"
     drawing_path = "xl/drawings/drawing1.xml"
-    rel_id = _next_rel_id(files.get(rels_path))
-    files[sheet_path] = _insert_drawing_tag(files[sheet_path], rel_id)
-    files[rels_path] = _insert_drawing_rel(files.get(rels_path), rel_id)
-    files["[Content_Types].xml"] = _insert_drawing_content_type(files["[Content_Types].xml"])
-    files[drawing_path] = drawing_xml.encode("utf-8")
+    if drawing_path in files:
+        files[drawing_path] = _merge_arrow_drawing(files[drawing_path], drawing_xml)
+    else:
+        rel_id = _next_rel_id(files.get(rels_path))
+        files[sheet_path] = _insert_drawing_tag(files[sheet_path], rel_id)
+        files[rels_path] = _insert_drawing_rel(files.get(rels_path), rel_id)
+        files["[Content_Types].xml"] = _insert_drawing_content_type(files["[Content_Types].xml"])
+        files[drawing_path] = drawing_xml.encode("utf-8")
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as target:
         for name, data in files.items():
             target.writestr(name, data)
     with open(path, "wb") as handle:
         handle.write(buffer.getvalue())
+
+
+def _merge_arrow_drawing(existing: bytes, arrow_xml: str) -> bytes:
+    """アイコン用の図面に、矢印の線を足す。"""
+    text = existing.decode("utf-8")
+    start = arrow_xml.find("<xdr:twoCellAnchor")
+    end = arrow_xml.rfind("</xdr:wsDr>")
+    close = "</xdr:wsDr>" if "</xdr:wsDr>" in text else "</wsDr>"
+    if start < 0 or end < 0 or close not in text:
+        return existing
+    anchors = arrow_xml[start:end]
+    if "xmlns:xdr=" not in text:
+        text = text.replace(
+            "<wsDr ",
+            '<wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ',
+            1,
+        )
+    if "xmlns:a=" not in text:
+        text = text.replace(
+            "<wsDr ",
+            '<wsDr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ',
+            1,
+        )
+    return text.replace(close, anchors + close).encode("utf-8")
 
 
 def _grid_sheet_target(files: dict[str, bytes]) -> str:
@@ -1393,22 +1568,33 @@ def _tool_cell(
         expand=True,
         alignment=ft.MainAxisAlignment.CENTER if len(lines) <= 1 else ft.MainAxisAlignment.START,
     )
-    if not tool.enabled:
-        content = ft.Row(
-            [
-                ft.Text(
-                    "×",
-                    size=metrics.mark_size,
-                    weight=ft.FontWeight.BOLD,
-                    color="#E53935",
-                ),
-                body,
-            ],
-            spacing=4,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    parts: list[ft.Control] = []
+    icon_path = _tool_icon_path(tool.tool_name)
+    icon_size = _icon_size(metrics)
+    if icon_path:
+        parts.append(
+            ft.Image(
+                src=icon_path,
+                width=icon_size,
+                height=icon_size,
+                fit=ft.BoxFit.CONTAIN,
+            )
         )
-    else:
-        content = body
+    if not tool.enabled:
+        parts.append(
+            ft.Text(
+                "×",
+                size=metrics.mark_size,
+                weight=ft.FontWeight.BOLD,
+                color="#E53935",
+            )
+        )
+    parts.append(body)
+    content = ft.Row(
+        parts,
+        spacing=4,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
     return ft.Container(
         left=left,
         top=top,
@@ -1730,7 +1916,7 @@ def _render_grid_image(
         for index, camera in enumerate(cameras):
             left = _PAD + _ROW_HEADER_W + index * slot_w
             _draw_tool(
-                draw, left, top, by_pos.get((camera.number, row)),
+                image, draw, left, top, by_pos.get((camera.number, row)),
                 tool_font, comment_font, metrics, mark_font, name_lang, text_mode,
             )
     return image
@@ -1757,6 +1943,7 @@ def _draw_arrows(
 
 
 def _draw_tool(
+    image,
     draw,
     left,
     top,
@@ -1789,7 +1976,17 @@ def _draw_tool(
         return
     pad = 6
     text_left = left + pad
-    text_width = _CELL_W - pad * 2
+    icon = _tool_icon_image(tool.tool_name)
+    if icon is not None:
+        icon_size = _icon_size(metrics)
+        fitted = icon.resize(
+            (_px(icon_size), _px(icon_size)),
+            Image.Resampling.NEAREST,
+        )
+        icon_top = top + (metrics.cell_h - icon_size) / 2
+        image.paste(fitted, (_px(text_left), _px(icon_top)), fitted)
+        text_left += icon_size + 4
+    text_width = left + _CELL_W - pad - text_left
     if metrics.cell_h >= _CELL_H:
         name_dy, comment_dy, mark_dy = 4, 22, 10
     else:

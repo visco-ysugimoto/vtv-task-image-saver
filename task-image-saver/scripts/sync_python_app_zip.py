@@ -26,6 +26,20 @@ APP_PY_FILES = [
     "utils.py",
 ]
 
+TOOL_ICON_ZIP_PREFIX = "assets/tool_icons/"
+
+
+def app_tool_icon_files(src_dir: Path) -> dict[str, Path]:
+    """app.zip に入れるツールアイコン。キーは zip 内パス。"""
+    icon_dir = src_dir / "assets" / "tool_icons"
+    if not icon_dir.is_dir():
+        return {}
+    return {
+        f"{TOOL_ICON_ZIP_PREFIX}{path.name}": path
+        for path in sorted(icon_dir.glob("*.png"))
+        if path.is_file()
+    }
+
 
 def app_zip_hash_path(app_zip: Path) -> Path:
     return app_zip.parent / f"{app_zip.name}.hash"
@@ -75,11 +89,20 @@ def sync_app_zip(app_zip: Path, src_dir: Path) -> int:
         for name in APP_PY_FILES
         if (src_dir / name).is_file()
     }
+    icon_files = app_tool_icon_files(src_dir)
+    if not icon_files:
+        print(
+            f"ERROR: tool icons not found under {src_dir / 'assets' / 'tool_icons'}",
+            file=sys.stderr,
+        )
+        return 1
+    for zip_name, path in icon_files.items():
+        replace[zip_name] = path.read_bytes()
 
     with zipfile.ZipFile(app_zip, "r") as zf:
         kept: list[tuple[str, bytes, int]] = []
         for info in zf.infolist():
-            if info.filename in replace:
+            if info.filename in replace or info.filename.startswith(TOOL_ICON_ZIP_PREFIX):
                 continue
             kept.append((info.filename, zf.read(info.filename), info.external_attr))
 
@@ -106,6 +129,14 @@ def sync_app_zip(app_zip: Path, src_dir: Path) -> int:
     if missing:
         print(f"ERROR: app.zip missing modules: {', '.join(missing)}", file=sys.stderr)
         return 1
+    missing_icons = [name for name in icon_files if name not in names]
+    if missing_icons:
+        print(
+            f"ERROR: app.zip missing tool icons: {len(missing_icons)} file(s)",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Synced {len(icon_files)} tool icon(s)")
     return 0
 
 
